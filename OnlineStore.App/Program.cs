@@ -1,4 +1,5 @@
 ﻿using OnlineStore.Domain;
+using OnlineStore.Domain.Enums;
 
 Console.WriteLine("Modern Programming Course");
 Console.WriteLine();
@@ -11,100 +12,88 @@ Console.WriteLine();
 Console.WriteLine(".NET: 10");
 Console.WriteLine();
 
-var customer = new Customer("Анастасія", "anastasia@example.com");
-var laptop = new Product("Ноутбук", 25000m);
-var mouse = new Product("Мишка", 500m);
+// ----- Тестові дані та generic-репозиторії -----
+var customerRepository = TestData.CreateCustomers();
+var productRepository = TestData.CreateProducts();
+var orderRepository = TestData.CreateOrders(customerRepository.GetAll(), productRepository.GetAll());
 
-var order = new Order(customer);
-order.AddItem(laptop, 1);
-order.AddItem(mouse, 2);
-order.AddItem(mouse, 1);
-order.RemoveItem(mouse);
-order.AddItem(mouse, 2);
+Console.WriteLine("Lab 4: Collections, Generics, LINQ");
+Console.WriteLine($"Customers: {customerRepository.GetAll().Count}, " +
+                  $"products: {productRepository.GetAll().Count}, " +
+                  $"orders: {orderRepository.GetAll().Count}");
 
-Console.WriteLine($"Замовлення для {order.Customer.Name}:");
-foreach (var item in order.Items)
-    Console.WriteLine($" - {item.Product.Name} x{item.Quantity} = {item.Total:F2} грн");
-Console.WriteLine($"Разом: {order.Total:F2} грн, статус: {order.Status}");
+// Демонстрація Add / Remove / GetAll
+var temporaryOrder = new Order(customerRepository.GetAll().First());
+temporaryOrder.AddItem(productRepository.GetAll().First(), 1);
+orderRepository.Add(temporaryOrder);
+Console.WriteLine($"Після Add: {orderRepository.GetAll().Count} orders");
+var removed = orderRepository.Remove(temporaryOrder);
+Console.WriteLine($"Remove -> {removed}, після Remove: {orderRepository.GetAll().Count} orders");
 Console.WriteLine();
 
-
-Console.WriteLine("Введіть адресу доставки:");
-Console.Write("Вулиця: ");
-string street = Console.ReadLine() ?? "";
-Console.Write("Місто: ");
-string city = Console.ReadLine() ?? "";
-Console.Write("Будинок: ");
-string building = Console.ReadLine() ?? "";
-Console.Write("Індекс: ");
-string postalCode = Console.ReadLine() ?? "";
-Console.Write("Телефон: ");
-string phone = Console.ReadLine() ?? "";
-
-var address = new Address(street, city, building, postalCode)
-{
-    PhoneNumber = phone
-};
-order.DeliveryAddress = address;
-
-Console.WriteLine($"Адреса доставки: {order.DeliveryAddress}");
-Console.WriteLine($"Телефон: {order.DeliveryAddress?.PhoneNumber}");
+// Продажі = лише оплачені замовлення (Created і Cancelled у статистику не входять)
+var sales = orderRepository.GetAll()
+    .Where(o => o.Status == OrderStatus.Paid)
+    .ToList();
+Console.WriteLine($"Оплачених orders (за ними рахуємо статистику): {sales.Count}");
 Console.WriteLine();
 
+var customerNames = customerRepository.GetAll().ToDictionary(c => c.Id, c => c.Name);
 
-IPaymentMethod[] methods =
-{
-    new CardPayment("4111 1111 1111 1111"),
-    new BankTransferPayment("UA213223130000026007233566001")
-};
-
-foreach (IPaymentMethod method in methods)
-{
-    var demoOrder = new Order(customer);
-    demoOrder.AddItem(laptop, 1);
-    Console.WriteLine($"[{method.Name}] {demoOrder.Pay(method)}");
-}
+// 1
+var expensive = OrderStatistics.OrdersAbove(sales, 1000m).ToList();
+Console.WriteLine($"1. Orders з Total > 1000: {expensive.Count}");
+foreach (var o in expensive)
+    Console.WriteLine($"   {Describe(o)}");
 Console.WriteLine();
 
-
-Console.WriteLine("Замовлення до оплати:");
-Console.WriteLine($"Статус: {order.GetStatusDescription()}");
-Console.WriteLine($"Категорія: {order.GetOrderCategory()}");
-Console.WriteLine($"Доставка: {order.GetDeliveryMethod()}");
+// 2
+Console.WriteLine("2. Топ-5 найдорожчих orders:");
+foreach (var o in OrderStatistics.TopExpensiveOrders(sales, 5))
+    Console.WriteLine($"   {Describe(o)}");
 Console.WriteLine();
 
-order.Pay(methods[0]);
-Console.WriteLine($"Статус після оплати: {order.Status}");
-
-Console.WriteLine("Замовлення після оплати:");
-Console.WriteLine($"Статус: {order.GetStatusDescription()}");
-Console.WriteLine($"Категорія: {order.GetOrderCategory()}");
-Console.WriteLine($"Доставка: {order.GetDeliveryMethod()}");
+// 3
+Console.WriteLine($"3. Загальна сума продажів: {OrderStatistics.TotalSales(sales):F2} грн");
 Console.WriteLine();
 
-try { order.Pay(methods[1]); }
-catch (InvalidOperationException ex) { Console.WriteLine($"Помилка: {ex.Message}"); }
-
-var cancelled = new Order(customer);
-cancelled.AddItem(mouse, 1);
-cancelled.Cancel();
-try { cancelled.Pay(methods[0]); }
-catch (InvalidOperationException ex) { Console.WriteLine($"Помилка: {ex.Message}"); }
-
-
-Console.WriteLine("Скасоване замовлення:");
-Console.WriteLine($"Статус: {cancelled.GetStatusDescription()}");
-Console.WriteLine($"Категорія: {cancelled.GetOrderCategory()}");
-Console.WriteLine($"Доставка: {cancelled.GetDeliveryMethod()}");
+// 4
+Console.WriteLine($"4. Середня вартість order: {OrderStatistics.AverageOrderValue(sales):F2} грн");
 Console.WriteLine();
 
-var small = new Order(customer);
-small.AddItem(new Product("Чохол", 100m), 1);
-Console.WriteLine("Мале замовлення:");
-Console.WriteLine($"Статус: {small.GetStatusDescription()}");
-Console.WriteLine($"Категорія: {small.GetOrderCategory()}");
-Console.WriteLine($"Доставка: {small.GetDeliveryMethod()}");
+// 5
+Console.WriteLine("5. Кількість orders кожного customer:");
+foreach (var (customer, count) in OrderStatistics.OrdersCountPerCustomer(sales))
+    Console.WriteLine($"   {customer.Name}: {count}");
 Console.WriteLine();
 
-try { var bad = new Product("Брак", 0); }
-catch (ArgumentException ex) { Console.WriteLine($"Помилка: {ex.Message}"); }
+// 6
+var allProducts = OrderStatistics.AllProducts(sales).ToList();
+Console.WriteLine($"6. Усього позицій products у всіх orders: {allProducts.Count}, " +
+                  $"унікальних: {allProducts.Distinct().Count()}");
+Console.WriteLine($"   Унікальні: {string.Join(", ", allProducts.Select(p => p.Name).Distinct().OrderBy(n => n))}");
+Console.WriteLine();
+
+// 7
+Console.WriteLine("7. Топ-3 products за проданою quantity:");
+foreach (var (product, quantity) in OrderStatistics.TopProductsByQuantity(sales, 3))
+    Console.WriteLine($"   {product.Name}: {quantity} шт.");
+Console.WriteLine();
+
+// 8
+Console.WriteLine("8. Customers, які витратили більше 5000:");
+foreach (var (customer, spent) in OrderStatistics.CustomersWhoSpentMoreThan(sales, 5000m))
+    Console.WriteLine($"   {customer.Name}: {spent:F2} грн");
+Console.WriteLine();
+
+// 9
+Console.WriteLine($"9. Чи існує order > 10000: {(OrderStatistics.AnyOrderAbove(sales, 10000m) ? "так" : "ні")}");
+Console.WriteLine();
+
+// 10
+Console.WriteLine("10. Dictionary<CustomerId, decimal> із загальними витратами:");
+foreach (var (customerId, total) in OrderStatistics.TotalSpentByCustomer(sales))
+    Console.WriteLine($"   {customerId.ToString()[..8]} ({customerNames[customerId]}): {total:F2} грн");
+
+string Describe(Order order) =>
+    $"{order.Id.ToString()[..8]} | {order.Customer.Name} | {order.Total:F2} грн";
