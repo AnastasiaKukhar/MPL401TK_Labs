@@ -48,7 +48,7 @@ var address = new Address(street, city, building, postalCode)
 order.DeliveryAddress = address;
 
 Console.WriteLine($"Адреса доставки: {order.DeliveryAddress}");
-Console.WriteLine($"Телефон: {order.DeliveryAddress.PhoneNumber}");
+Console.WriteLine($"Телефон: {order.DeliveryAddress?.PhoneNumber}");
 Console.WriteLine();
 
 

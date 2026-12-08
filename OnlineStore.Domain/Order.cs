@@ -10,7 +10,7 @@ public class Order
     public OrderStatus Status { get; private set; } = OrderStatus.Created;
     public IReadOnlyCollection<OrderItem> Items => _items.AsReadOnly();
     public decimal Total => _items.Sum(i => i.Total);
-    public Address DeliveryAddress { get; set; };
+    public Address? DeliveryAddress { get; set; }
 
     public Order(Customer customer)
     {
@@ -84,7 +84,6 @@ public class Order
        <500 => "Малий",
         < 5000 => "Середній",
         >= 5000 => "Великий",
-        _ => "Невідомий"
     };
 
     public string GetDeliveryMethod() => (Status, Total) switch
