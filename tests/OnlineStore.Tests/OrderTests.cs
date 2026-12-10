@@ -76,4 +76,84 @@ public class OrderTests
         Assert.Equal((decimal)expectedAmount, Assert.Single(payment.PaidAmounts));
         Assert.Equal(OrderStatus.Paid, order.Status);
     }
+
+    [Fact]
+    public void Pay_WhenAlreadyPaid_ThrowsInvalidOperationAndKeepsState()
+    {
+        // Arrange
+        var order = TestObjects.CreatePayableOrder();
+        var payment = new FakePaymentMethod();
+        order.Pay(payment);
+        var amountPaidBefore = order.AmountPaid;
+
+        // Act + Assert
+        Assert.Throws<InvalidOperationException>(() => order.Pay(payment));
+
+        // Assert: статус і сума не змінилися, гроші не списано вдруге
+        Assert.Equal(OrderStatus.Paid, order.Status);
+        Assert.Equal(amountPaidBefore, order.AmountPaid);
+        Assert.Single(payment.PaidAmounts);
+    }
+
+    [Fact]
+    public void Pay_WhenOrderIsCancelled_ThrowsInvalidOperationAndKeepsState()
+    {
+        var order = TestObjects.CreatePayableOrder();
+        var payment = new FakePaymentMethod();
+        order.Cancel();
+
+        Assert.Throws<InvalidOperationException>(() => order.Pay(payment));
+
+        Assert.Equal(OrderStatus.Cancelled, order.Status);
+        Assert.Equal(0m, order.AmountPaid);
+        Assert.Empty(payment.PaidAmounts);
+    }
+
+    [Fact]
+    public void Pay_WhenOrderIsEmpty_ThrowsInvalidOperationAndKeepsState()
+    {
+        var order = new Order(TestObjects.CreateCustomer());
+        var payment = new FakePaymentMethod();
+
+        Assert.Throws<InvalidOperationException>(() => order.Pay(payment));
+
+        Assert.Equal(OrderStatus.Created, order.Status);
+        Assert.Empty(payment.PaidAmounts);
+    }
+
+    [Fact]
+    public void Pay_WhenAmountIsBelowMinimum_ThrowsDomainRuleViolationAndKeepsState()
+    {
+        // Arrange: товар за 10 грн нижче мінімальної суми оплати
+        var order = new Order(TestObjects.CreateCustomer());
+        order.AddItem(new Product("Sticker", 10m), 1);
+        var payment = new FakePaymentMethod();
+
+        // Act + Assert
+        var exception = Assert.Throws<DomainRuleViolationException>(() => order.Pay(payment));
+
+        Assert.Equal("MinimumPaymentAmount", exception.RuleName);
+        Assert.Equal(OrderStatus.Created, order.Status);
+        Assert.Equal(0m, order.AmountPaid);
+        Assert.Empty(payment.PaidAmounts);
+    }
+
+    [Fact]
+    public void Pay_WhenPaymentMethodFails_KeepsOrderCreated()
+    {
+        // Arrange: fake імітує збій платіжної системи
+        var order = TestObjects.CreatePayableOrder();
+        var payment = new FakePaymentMethod
+        {
+            ExceptionToThrow = new InvalidOperationException("gateway unavailable")
+        };
+
+        // Act
+        var exception = Assert.Throws<InvalidOperationException>(() => order.Pay(payment));
+
+        // Assert: виняток прийшов саме з платіжної системи, а замовлення не вважається оплаченим
+        Assert.Equal("gateway unavailable", exception.Message);
+        Assert.Equal(OrderStatus.Created, order.Status);
+        Assert.Equal(0m, order.AmountPaid);
+    }
 }
