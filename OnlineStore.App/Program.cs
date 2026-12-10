@@ -1,5 +1,6 @@
 ﻿using OnlineStore.Domain;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using OnlineStore.Domain.Reports;
 
 Console.WriteLine("Modern Programming Course");
@@ -16,9 +17,47 @@ Console.WriteLine();
 Console.WriteLine("Lab 7: JSON, files and configuration");
 Console.WriteLine();
 
-// Шлях відраховується від каталогу зібраного застосунку (поки що жорстко в коді)
-var filePath = Path.Combine(AppContext.BaseDirectory, "data", "report.json");
-var storage = new OrderReportStorage(writeIndented: true);
+// ---------- Конфігурація (appsettings.json) ----------
+string filePath;
+bool writeIndented;
+try
+{
+    var configFile = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+    var config = new ConfigurationBuilder()
+        .AddJsonFile(configFile, optional: false)
+        .Build();
+
+    var relativePath = config["Storage:FilePath"]
+        ?? throw new InvalidOperationException("Storage:FilePath is not configured.");
+
+    // Шлях відраховується від каталогу зібраного застосунку
+    filePath = Path.Combine(AppContext.BaseDirectory, relativePath);
+
+    // Додаткове завдання: TryParse, якщо параметра немає або значення некоректне - беремо true
+    writeIndented = !bool.TryParse(config["Storage:WriteIndented"], out var indented) || indented;
+}
+catch (FileNotFoundException ex)
+{
+    Console.WriteLine($"Не знайдено файл конфігурації: {ex.Message}");
+    return;
+}
+catch (InvalidDataException ex)   // appsettings.json містить некоректний JSON
+{
+    Console.WriteLine($"Помилка у файлі конфігурації: {ex.Message}");
+    return;
+}
+catch (InvalidOperationException ex)
+{
+    Console.WriteLine($"Помилка конфігурації: {ex.Message}");
+    return;
+}
+
+Console.WriteLine($"Шлях до звіту (з appsettings.json): {filePath}");
+Console.WriteLine($"WriteIndented: {writeIndented}");
+Console.WriteLine();
+
+var dataDirectory = Path.GetDirectoryName(filePath)!;
+var storage = new OrderReportStorage(writeIndented);
 
 // ---------- 1. Формуємо звіт із замовлень предметної області ----------
 var customers = TestData.CreateCustomers();
@@ -66,11 +105,11 @@ Console.WriteLine();
 
 // ---------- 4. Помилки: відсутній файл і некоректний JSON ----------
 Console.WriteLine("--- Відсутній файл ---");
-await TryLoadAsync(Path.Combine(AppContext.BaseDirectory, "data", "missing.json"));
+await TryLoadAsync(Path.Combine(dataDirectory, "missing.json"));
 Console.WriteLine();
 
 Console.WriteLine("--- Некоректний JSON ---");
-var brokenPath = Path.Combine(AppContext.BaseDirectory, "data", "broken.json");
+var brokenPath = Path.Combine(dataDirectory, "broken.json");
 try
 {
     await File.WriteAllTextAsync(brokenPath, "[ { \"orderId\": ");   // обірваний JSON
