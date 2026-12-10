@@ -26,6 +26,8 @@ public class OrderService
         ArgumentNullException.ThrowIfNull(order);
         ArgumentNullException.ThrowIfNull(paymentMethod);
 
+        // Якщо оплата неуспішна, order.Pay кине виняток і виконання до події не дійде:
+        // OrderPaid виникає лише після успішної оплати і зміни стану замовлення.
         var receipt = order.Pay(paymentMethod, discountPolicy);
         _logger($"Оплачено замовлення {ShortId(order)}: {order.AmountPaid:F2} грн");
 

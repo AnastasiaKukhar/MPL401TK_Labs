@@ -52,26 +52,48 @@ public class Order
     {
         ArgumentNullException.ThrowIfNull(paymentMethod);
 
-        if (Status == OrderStatus.Paid)
-            throw new InvalidOperationException("Замовлення вже оплачено.");
-        if (Status == OrderStatus.Cancelled)
-            throw new InvalidOperationException("Скасоване замовлення не можна оплатити.");
+        // Спочатку всі перевірки, стан змінюється лише в кінці. Якщо щось пішло не так - Order лишається як був.
+        EnsureCanBePaid();
         if (_items.Count == 0)
             throw new InvalidOperationException("Не можна оплатити порожнє замовлення.");
 
         var amount = discountPolicy?.Invoke(Total) ?? Total;
-        var receipt = paymentMethod.Pay(amount);   // polymorphic call
+        var receipt = paymentMethod.Pay(amount);   // polymorphic call (може кинути виняток - стан ще не змінено)
+
         AmountPaid = amount;
         Status = OrderStatus.Paid;
         return receipt;
     }
 
-    public void Cancel() 
+    public void Cancel()
     {
-        if (Status == OrderStatus.Paid)
-            throw new InvalidOperationException("Оплачене замовлення не можна скасувати.");
+        switch (Status)
+        {
+            case OrderStatus.Created:
+                Status = OrderStatus.Cancelled;
+                return;
+            case OrderStatus.Cancelled:
+                throw new InvalidOperationException("Замовлення вже скасовано.");
+            case OrderStatus.Paid:
+                throw new InvalidOperationException("Оплачене замовлення не можна скасувати.");
+            default:
+                throw new InvalidOperationException($"Замовлення в статусі {Status} не можна скасувати.");
+        }
+    }
 
-        Status = OrderStatus.Cancelled;
+    private void EnsureCanBePaid()
+    {
+        switch (Status)
+        {
+            case OrderStatus.Created:
+                return;
+            case OrderStatus.Paid:
+                throw new InvalidOperationException("Замовлення вже оплачено.");
+            case OrderStatus.Cancelled:
+                throw new InvalidOperationException("Скасоване замовлення не можна оплатити.");
+            default:
+                throw new InvalidOperationException($"Замовлення в статусі {Status} не можна оплатити.");
+        }
     }
 
     private void EnsureModifiable()
