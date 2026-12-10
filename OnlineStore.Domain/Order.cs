@@ -20,8 +20,15 @@ public class Order
 
     public void AddItem(Product product, int quantity)
     {
-        EnsureModifiable();
+        // 1. Перевірка аргументів
         ArgumentNullException.ThrowIfNull(product);
+        if (quantity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(quantity), quantity, "Кількість має бути більшою за 0.");
+
+        // 2. Перевірка стану об'єкта
+        EnsureModifiable();
+
+        // 3. Лише тепер змінюємо стан
 
         var existing = _items.FirstOrDefault(i => i.Product.Id == product.Id);
         if (existing is null)
@@ -32,8 +39,8 @@ public class Order
 
     public void RemoveItem(Product product)
     {
-        EnsureModifiable();
         ArgumentNullException.ThrowIfNull(product);
+        EnsureModifiable();
 
         var item = _items.FirstOrDefault(i => i.Product.Id == product.Id)
                    ?? throw new InvalidOperationException("Такого товару немає в замовленні.");

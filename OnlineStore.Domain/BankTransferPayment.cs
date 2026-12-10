@@ -17,7 +17,7 @@ public class BankTransferPayment : IPaymentMethod //підключення ін�
     public string Pay(decimal amount)
     {
         if (amount <= 0)
-            throw new ArgumentException("Сума оплати має бути більшою за 0.", nameof(amount));
+            throw new ArgumentOutOfRangeException(nameof(amount), amount, "Сума оплати має бути більшою за 0.");
 
         return $"Переказ на рахунок {_iban}: {amount:F2} грн";
     }

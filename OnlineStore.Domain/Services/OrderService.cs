@@ -16,12 +16,16 @@ public class OrderService
     // Action<string> logger застосовано у трьох domain operations: AddItem, Pay, Cancel.
     public void AddItem(Order order, Product product, int quantity)
     {
+        ArgumentNullException.ThrowIfNull(order);
         order.AddItem(product, quantity);
         _logger($"Додано {product.Name} x{quantity} до замовлення {ShortId(order)}");
     }
 
     public void Pay(Order order, IPaymentMethod paymentMethod, Func<decimal, decimal>? discountPolicy = null)
     {
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(paymentMethod);
+
         var receipt = order.Pay(paymentMethod, discountPolicy);
         _logger($"Оплачено замовлення {ShortId(order)}: {order.AmountPaid:F2} грн");
 
@@ -30,6 +34,7 @@ public class OrderService
 
     public void Cancel(Order order)
     {
+        ArgumentNullException.ThrowIfNull(order);
         order.Cancel();
         _logger($"Скасовано замовлення {ShortId(order)}");
     }
