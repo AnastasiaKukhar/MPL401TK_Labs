@@ -10,6 +10,7 @@ public class Order
     public OrderStatus Status { get; private set; } = OrderStatus.Created;
     public IReadOnlyCollection<OrderItem> Items => _items.AsReadOnly();
     public decimal Total => _items.Sum(i => i.Total);
+    public decimal AmountPaid { get; private set; }    // сума, яку фактично сплачено (з урахуванням знижки)
     public Address? DeliveryAddress { get; set; }
 
     public Order(Customer customer)
@@ -39,7 +40,8 @@ public class Order
         _items.Remove(item);
     }
 
-    public string Pay(IPaymentMethod paymentMethod) // polymorphism
+    // discountPolicy - необов'язкова політика знижки (delegate): приймає суму і повертає суму до сплати.
+    public string Pay(IPaymentMethod paymentMethod, Func<decimal, decimal>? discountPolicy = null) // polymorphism
     {
         ArgumentNullException.ThrowIfNull(paymentMethod);
 
@@ -50,7 +52,9 @@ public class Order
         if (_items.Count == 0)
             throw new InvalidOperationException("Не можна оплатити порожнє замовлення.");
 
-        var receipt = paymentMethod.Pay(Total);   // polymorphic call
+        var amount = discountPolicy?.Invoke(Total) ?? Total;
+        var receipt = paymentMethod.Pay(amount);   // polymorphic call
+        AmountPaid = amount;
         Status = OrderStatus.Paid;
         return receipt;
     }
