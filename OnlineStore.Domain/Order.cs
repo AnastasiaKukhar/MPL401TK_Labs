@@ -5,6 +5,9 @@ public class Order
 {
     private readonly List<OrderItem> _items = new(); //encapsulation
 
+    // Бізнес-правило: замовлення на суму менше цієї оплатити не можна.
+    public const decimal MinimumPaymentAmount = 50m;
+
     public Guid Id { get; } = Guid.NewGuid();
     public Customer Customer { get; }                       // composition
     public OrderStatus Status { get; private set; } = OrderStatus.Created;
@@ -58,6 +61,11 @@ public class Order
             throw new InvalidOperationException("Не можна оплатити порожнє замовлення.");
 
         var amount = discountPolicy?.Invoke(Total) ?? Total;
+        if (amount < MinimumPaymentAmount)
+            throw new DomainRuleViolationException(
+                "MinimumPaymentAmount",
+                $"Мінімальна сума оплати - {MinimumPaymentAmount:F2} грн, а до сплати {amount:F2} грн.");
+
         var receipt = paymentMethod.Pay(amount);   // polymorphic call (може кинути виняток - стан ще не змінено)
 
         AmountPaid = amount;
