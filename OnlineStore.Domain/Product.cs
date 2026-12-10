@@ -17,8 +17,9 @@ public class Product
 
     public void ChangePrice(decimal newPrice)
     {
+        // значення поза допустимим діапазоном -> ArgumentOutOfRangeException
         if (newPrice <= 0)
-            throw new ArgumentException("Ціна товару має бути більшою за 0.", nameof(newPrice));
+            throw new ArgumentOutOfRangeException(nameof(newPrice), newPrice, "Ціна товару має бути більшою за 0.");
 
         Price = newPrice;
     }

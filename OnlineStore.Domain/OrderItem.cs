@@ -22,6 +22,6 @@ public class OrderItem
     private static void ValidateQuantity(int quantity)
     {
         if (quantity <= 0)
-            throw new ArgumentException("Кількість має бути більшою за 0.", nameof(quantity));
+            throw new ArgumentOutOfRangeException(nameof(quantity), quantity, "Кількість має бути більшою за 0.");
     }
 }

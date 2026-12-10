@@ -5,6 +5,9 @@ public class Order
 {
     private readonly List<OrderItem> _items = new(); //encapsulation
 
+    // Бізнес-правило: замовлення на суму менше цієї оплатити не можна.
+    public const decimal MinimumPaymentAmount = 50m;
+
     public Guid Id { get; } = Guid.NewGuid();
     public Customer Customer { get; }                       // composition
     public OrderStatus Status { get; private set; } = OrderStatus.Created;
@@ -20,8 +23,15 @@ public class Order
 
     public void AddItem(Product product, int quantity)
     {
-        EnsureModifiable();
+        // 1. Перевірка аргументів
         ArgumentNullException.ThrowIfNull(product);
+        if (quantity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(quantity), quantity, "Кількість має бути більшою за 0.");
+
+        // 2. Перевірка стану об'єкта
+        EnsureModifiable();
+
+        // 3. Лише тепер змінюємо стан
 
         var existing = _items.FirstOrDefault(i => i.Product.Id == product.Id);
         if (existing is null)
@@ -32,8 +42,8 @@ public class Order
 
     public void RemoveItem(Product product)
     {
-        EnsureModifiable();
         ArgumentNullException.ThrowIfNull(product);
+        EnsureModifiable();
 
         var item = _items.FirstOrDefault(i => i.Product.Id == product.Id)
                    ?? throw new InvalidOperationException("Такого товару немає в замовленні.");
@@ -45,26 +55,53 @@ public class Order
     {
         ArgumentNullException.ThrowIfNull(paymentMethod);
 
-        if (Status == OrderStatus.Paid)
-            throw new InvalidOperationException("Замовлення вже оплачено.");
-        if (Status == OrderStatus.Cancelled)
-            throw new InvalidOperationException("Скасоване замовлення не можна оплатити.");
+        // Спочатку всі перевірки, стан змінюється лише в кінці. Якщо щось пішло не так - Order лишається як був.
+        EnsureCanBePaid();
         if (_items.Count == 0)
             throw new InvalidOperationException("Не можна оплатити порожнє замовлення.");
 
         var amount = discountPolicy?.Invoke(Total) ?? Total;
-        var receipt = paymentMethod.Pay(amount);   // polymorphic call
+        if (amount < MinimumPaymentAmount)
+            throw new DomainRuleViolationException(
+                "MinimumPaymentAmount",
+                $"Мінімальна сума оплати - {MinimumPaymentAmount:F2} грн, а до сплати {amount:F2} грн.");
+
+        var receipt = paymentMethod.Pay(amount);   // polymorphic call (може кинути виняток - стан ще не змінено)
+
         AmountPaid = amount;
         Status = OrderStatus.Paid;
         return receipt;
     }
 
-    public void Cancel() 
+    public void Cancel()
     {
-        if (Status == OrderStatus.Paid)
-            throw new InvalidOperationException("Оплачене замовлення не можна скасувати.");
+        switch (Status)
+        {
+            case OrderStatus.Created:
+                Status = OrderStatus.Cancelled;
+                return;
+            case OrderStatus.Cancelled:
+                throw new InvalidOperationException("Замовлення вже скасовано.");
+            case OrderStatus.Paid:
+                throw new InvalidOperationException("Оплачене замовлення не можна скасувати.");
+            default:
+                throw new InvalidOperationException($"Замовлення в статусі {Status} не можна скасувати.");
+        }
+    }
 
-        Status = OrderStatus.Cancelled;
+    private void EnsureCanBePaid()
+    {
+        switch (Status)
+        {
+            case OrderStatus.Created:
+                return;
+            case OrderStatus.Paid:
+                throw new InvalidOperationException("Замовлення вже оплачено.");
+            case OrderStatus.Cancelled:
+                throw new InvalidOperationException("Скасоване замовлення не можна оплатити.");
+            default:
+                throw new InvalidOperationException($"Замовлення в статусі {Status} не можна оплатити.");
+        }
     }
 
     private void EnsureModifiable()
