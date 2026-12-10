@@ -1,4 +1,5 @@
 ﻿using OnlineStore.Domain;
+using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using OnlineStore.Domain.External;
 
@@ -53,16 +54,31 @@ catch (InvalidOperationException ex)
 using var client = new HttpClient { BaseAddress = baseUri };
 var contacts = new ExternalContactsService(client);
 
+var ids = new[] { 1, 2, 3 };
+
 Console.WriteLine("Loading external contacts...");
+var stopwatch = Stopwatch.StartNew();
+var users = await contacts.GetUsersAsync(ids, CancellationToken.None);   // Task.WhenAll усередині
+stopwatch.Stop();
 
-var users = new List<ExternalUser>();
-foreach (var id in new[] { 1, 2, 3 })
-{
-    var user = await contacts.GetUserAsync(id, CancellationToken.None);
-    if (user is not null)
-        users.Add(user);
-}
-
-Console.WriteLine($"Received: {users.Count}");
+Console.WriteLine($"Received: {users.Count} ({stopwatch.ElapsedMilliseconds} ms)");
 foreach (var user in users)
     Console.WriteLine($"{user.Id} | {user.Name} | {user.Email}");
+Console.WriteLine();
+
+// ---------- Додаткове завдання: послідовно vs одночасно ----------
+// Перший запит вище вже "прогрів" з'єднання (DNS, TLS), тому порівняння чесніше.
+Console.WriteLine("--- Порівняння: послідовно і Task.WhenAll ---");
+
+stopwatch.Restart();
+await contacts.GetUsersSequentialAsync(ids, CancellationToken.None);
+var sequentialMs = stopwatch.ElapsedMilliseconds;
+
+stopwatch.Restart();
+await contacts.GetUsersAsync(ids, CancellationToken.None);
+var concurrentMs = stopwatch.ElapsedMilliseconds;
+
+Console.WriteLine($"Послідовно (3 запити один за одним): {sequentialMs} ms");
+Console.WriteLine($"Одночасно (Task.WhenAll):            {concurrentMs} ms");
+Console.WriteLine("Результати залежать від мережі, сервера і навантаження: при одночасному запуску");
+Console.WriteLine("можуть відкриватися додаткові з'єднання, а сервер може відповідати з різною затримкою.");
