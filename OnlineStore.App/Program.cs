@@ -1,8 +1,8 @@
-﻿using OnlineStore.Domain;
-using System.Diagnostics;
-using System.Text.Json;
-using Microsoft.Extensions.Configuration;
-using OnlineStore.Domain.External;
+﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using OnlineStore.Domain;
+using OnlineStore.Domain.Application;
+using OnlineStore.Domain.Notifications;
 
 Console.WriteLine("Modern Programming Course");
 Console.WriteLine();
@@ -15,152 +15,77 @@ Console.WriteLine();
 Console.WriteLine(".NET: 10");
 Console.WriteLine();
 
-Console.WriteLine("Lab 8: Async programming and HTTP");
+Console.WriteLine("Lab 10: SOLID, Dependency Injection and Logging");
 Console.WriteLine();
 
-// ---------- Конфігурація: адреса сервісу з секції ExternalApi ----------
-Uri baseUri;
-try
+// Тестові дані з попередніх лабораторних
+var customers = TestData.CreateCustomers().GetAll().ToList();
+var products = TestData.CreateProducts().GetAll().ToList();
+var laptop = products.First(p => p.Name == "Ноутбук");
+var mouse = products.First(p => p.Name == "Мишка");
+IPaymentMethod card = new CardPayment("4111 1111 1111 1111");
+
+// ---------- Composition root: єдине місце, де збирається граф об'єктів ----------
+// Сценарій 1: повідомлення виводяться в консоль
+using var consoleHost = CreateHost(services =>
+    services.AddSingleton<INotificationService, ConsoleNotificationService>());
+RunScenario("Сценарій 1: ConsoleNotificationService", consoleHost);
+
+Console.WriteLine();
+
+// Сценарій 2: ТОЙ САМИЙ OrderApplicationService, але інша реалізація INotificationService.
+// Код сервісу не змінювався: змінилась лише одна реєстрація.
+var inMemoryNotifications = new InMemoryNotificationService();
+using var inMemoryHost = CreateHost(services =>
+    services.AddSingleton<INotificationService>(inMemoryNotifications));
+RunScenario("Сценарій 2: InMemoryNotificationService", inMemoryHost);
+
+Console.WriteLine();
+Console.WriteLine($"InMemory: надіслано повідомлень: {inMemoryNotifications.Sent.Count}");
+foreach (var notification in inMemoryNotifications.Sent)
+    Console.WriteLine($"  кому: {notification.Recipient} | {notification.Message}");
+
+// Створює host: контейнер сервісів (IServiceCollection) -> IServiceProvider
+IHost CreateHost(Action<IServiceCollection> registerNotifications)
 {
-    var configFile = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
-    var config = new ConfigurationBuilder()
-        .AddJsonFile(configFile, optional: false)
-        .Build();
-
-    var baseUrl = config["ExternalApi:BaseUrl"]
-        ?? throw new InvalidOperationException("ExternalApi:BaseUrl is not configured.");
-
-    if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed))
-        throw new InvalidOperationException($"ExternalApi:BaseUrl is not a valid URL: {baseUrl}");
-
-    baseUri = parsed;
-}
-catch (FileNotFoundException ex)
-{
-    Console.WriteLine($"Не знайдено файл конфігурації: {ex.Message}");
-    return;
-}
-catch (InvalidDataException ex)   // appsettings.json містить некоректний JSON
-{
-    Console.WriteLine($"Помилка у файлі конфігурації: {ex.Message}");
-    return;
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"Помилка конфігурації: {ex.Message}");
-    return;
-}
-
-// Один HttpClient на весь застосунок
-using var client = new HttpClient { BaseAddress = baseUri };
-var contacts = new ExternalContactsService(client);
-
-var ids = new[] { 1, 2, 3 };
-var timeout = TimeSpan.FromSeconds(10);   // обмеження часу очікування для HTTP-запитів
-
-// Внутрішні покупці магазину: довідник їх не змінює (лише для демонстрації нижче).
-var customerRepository = TestData.CreateCustomers();
-var customersBefore = customerRepository.GetAll().Count;
-
-// ---------- 1. Успішне завантаження ----------
-Console.WriteLine("Loading external contacts...");
-var stopwatch = Stopwatch.StartNew();
-
-using (var cts = new CancellationTokenSource(timeout))
-{
-    // Токен спливе через 10 с і скасує запити
-    var users = await TryRunAsync(token => contacts.GetUsersAsync(ids, token), cts.Token);
-    stopwatch.Stop();
-
-    if (users is not null)
+    var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     {
-        Console.WriteLine($"Received: {users.Count} ({stopwatch.ElapsedMilliseconds} ms)");
-        Console.WriteLine();
+        Args = args,
+        ContentRootPath = AppContext.BaseDirectory   // appsettings.json береться з каталогу застосунку
+    });
 
-        Console.WriteLine("Контакти покупців");
-        foreach (var user in users)
-            Console.WriteLine($"{user.Id} | {user.Name} | {user.Email}");
+    registerNotifications(builder.Services);                    // яка саме реалізація INotificationService
+    builder.Services.AddTransient<OrderApplicationService>();   // залежності підставить контейнер
 
-        // ExternalUser - лише довідкові дані. Customer і Order тут не створюються автоматично.
-        Console.WriteLine();
-        Console.WriteLine($"Покупців у магазині: {customersBefore} -> {customerRepository.GetAll().Count} (без змін)");
-    }
+    return builder.Build();
 }
 
-Console.WriteLine();
-
-// ---------- 2. Додаткове завдання: послідовно vs одночасно ----------
-Console.WriteLine("--- Порівняння: послідовно і Task.WhenAll ---");
-using (var cts = new CancellationTokenSource(timeout))
+void RunScenario(string title, IHost host)
 {
-    stopwatch.Restart();
-    var sequential = await TryRunAsync(token => contacts.GetUsersSequentialAsync(ids, token), cts.Token);
-    var sequentialMs = stopwatch.ElapsedMilliseconds;
+    Console.WriteLine($"=== {title} ===");
 
-    stopwatch.Restart();
-    var concurrent = await TryRunAsync(token => contacts.GetUsersAsync(ids, token), cts.Token);
-    var concurrentMs = stopwatch.ElapsedMilliseconds;
+    // GetRequiredService викликається лише тут, у composition root.
+    // Domain-класи не знають про контейнер (немає Service Locator).
+    var service = host.Services.GetRequiredService<OrderApplicationService>();
 
-    if (sequential is not null && concurrent is not null)
-    {
-        Console.WriteLine($"Послідовно (3 запити один за одним): {sequentialMs} ms");
-        Console.WriteLine($"Одночасно (Task.WhenAll):            {concurrentMs} ms");
-        Console.WriteLine("Результати залежать від мережі, сервера і навантаження: при одночасному запуску");
-        Console.WriteLine("можуть відкриватися додаткові з'єднання, а сервер може відповідати з різною затримкою.");
-    }
-}
+    Console.WriteLine("--- Успішний сценарій: оплата замовлення ---");
+    var order = new Order(customers[0]);
+    order.AddItem(laptop, 1);
+    var receipt = service.PayOrder(order, card);
+    Console.WriteLine($"Статус: {order.Status}, квитанція: {receipt}");
 
-Console.WriteLine();
-
-// ---------- 3. Обробка помилок: застосунок не завершується аварійно ----------
-Console.WriteLine("--- Неіснуюча адреса сервера ---");
-using (var badClient = new HttpClient { BaseAddress = new Uri("https://nonexistent.invalid/") })
-using (var cts = new CancellationTokenSource(timeout))
-{
-    var badContacts = new ExternalContactsService(badClient);
-    await TryRunAsync(token => badContacts.GetUsersAsync(ids, token), cts.Token);
-}
-
-Console.WriteLine();
-Console.WriteLine("--- HTTP-статус помилки (користувача 9999 не існує) ---");
-using (var cts = new CancellationTokenSource(timeout))
-{
-    await TryRunAsync(token => contacts.GetUserAsync(9999, token), cts.Token);
-}
-
-Console.WriteLine();
-Console.WriteLine("--- Скасування операції ---");
-using (var cts = new CancellationTokenSource())
-{
-    cts.Cancel();   // токен скасовано ще до початку запитів
-    await TryRunAsync(token => contacts.GetUsersAsync(ids, token), cts.Token);
-}
-
-Console.WriteLine();
-Console.WriteLine("Програма завершилась без аварійних помилок.");
-
-// Виконує асинхронну операцію й перехоплює типові помилки мережі.
-// Повертає null, якщо операція не вдалася.
-async Task<T?> TryRunAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token)
-    where T : class?
-{
+    Console.WriteLine("--- Помилковий сценарій: оплата скасованого замовлення ---");
+    var cancelled = new Order(customers[1]);
+    cancelled.AddItem(mouse, 1);
+    cancelled.Cancel();
     try
     {
-        return await operation(token);
+        service.PayOrder(cancelled, card);
     }
-    catch (OperationCanceledException)   // скасування або спливання часу очікування (TaskCanceledException - його нащадок)
+    catch (InvalidOperationException ex)
     {
-        Console.WriteLine("Помилка: операцію скасовано або перевищено час очікування.");
+        // Попередня поведінка з винятками збережена: правило перевіряє Order.Pay
+        Console.WriteLine($"Виняток: {ex.Message}");
     }
-    catch (HttpRequestException ex)      // немає мережі, невідомий сервер, HTTP-статус помилки
-    {
-        var status = ex.StatusCode is { } code ? $" (HTTP {(int)code})" : "";
-        Console.WriteLine($"Мережева помилка{status}: {ex.Message}");
-    }
-    catch (JsonException ex)             // відповідь не є коректним JSON
-    {
-        Console.WriteLine($"Помилка: сервер повернув некоректний JSON ({ex.Message})");
-    }
-
-    return null;
+    Console.WriteLine($"Статус: {cancelled.Status}");
 }
