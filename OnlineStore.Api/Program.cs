@@ -6,6 +6,10 @@ using OnlineStore.Domain.Notifications;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// ---------- OpenAPI і формат помилок ----------
+builder.Services.AddOpenApi();        // генерує опис API (OpenAPI document)
+builder.Services.AddProblemDetails(); // помилки у стандартному форматі application/problem+json
+
 // ---------- Dependency Injection ----------
 // Сервіси з лабораторної №10: залежності OrderApplicationService (INotificationService, ILogger<T>) підставляє контейнер
 builder.Services.AddSingleton<INotificationService, ConsoleNotificationService>();
@@ -28,7 +32,15 @@ builder.Services.AddSingleton(sp =>
 
 var app = builder.Build();
 
-app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.UseExceptionHandler();   // необроблений виняток -> 500 у форматі ProblemDetails, без стека викликів
+app.UseStatusCodePages();    // порожні відповіді 404/405 теж стають ProblemDetails
+
+if (app.Environment.IsDevelopment())
+    app.MapOpenApi();        // документ OpenAPI: /openapi/v1.json
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
+    .WithName("Health")
+    .WithSummary("Перевірка, що API працює");
 app.MapOrderEndpoints();
 app.MapReferenceEndpoints();
 

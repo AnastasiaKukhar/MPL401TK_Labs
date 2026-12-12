@@ -2,6 +2,7 @@ using OnlineStore.Api.Contracts;
 using OnlineStore.Api.Storage;
 using OnlineStore.Domain;
 using OnlineStore.Domain.Application;
+using OnlineStore.Domain.Enums;
 
 namespace OnlineStore.Api.Endpoints;
 
@@ -9,20 +10,59 @@ public static class OrderEndpoints
 {
     public static IEndpointRouteBuilder MapOrderEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/orders");
+        // WithTags/WithName/WithSummary/Produces* потрапляють в OpenAPI-документ і описують контракт API
+        var group = app.MapGroup("/orders").WithTags("Orders");
 
-        group.MapGet("/", GetOrders);
-        group.MapGet("/{id:guid}", GetOrder);          // {id:guid} - route parameter з обмеженням типу
-        group.MapPost("/", CreateOrder);
-        group.MapPost("/{id:guid}/pay", PayOrder);
+        group.MapGet("/", GetOrders)
+            .WithName("GetOrders")
+            .WithSummary("Список замовлень (необов'язковий фільтр ?status=Created|Paid|Shipped|Delivered|Cancelled)")
+            .Produces<IReadOnlyList<OrderResponse>>(StatusCodes.Status200OK)
+            .ProducesValidationProblem();
+
+        group.MapGet("/{id:guid}", GetOrder)           // {id:guid} - route parameter з обмеженням типу
+            .WithName("GetOrder")
+            .WithSummary("Замовлення за ідентифікатором")
+            .Produces<OrderResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPost("/", CreateOrder)
+            .WithName("CreateOrder")
+            .WithSummary("Створити замовлення")
+            .Produces<OrderResponse>(StatusCodes.Status201Created)
+            .ProducesValidationProblem();
+
+        group.MapPost("/{id:guid}/pay", PayOrder)
+            .WithName("PayOrder")
+            .WithSummary("Оплатити замовлення (card або bank-transfer)")
+            .Produces<PayOrderResponse>(StatusCodes.Status200OK)
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         return app;
     }
 
     // Параметри обробників (store, service...) підставляє DI-контейнер, а id і request беруться із запиту.
 
-    private static IResult GetOrders(InMemoryOrderStore store) =>
-        Results.Ok(store.Query(_ => true, order => order.ToResponse()));
+    private static IResult GetOrders(string? status, InMemoryOrderStore store)
+    {
+        // Додаткове завдання: фільтр за статусом. Параметр status береться з рядка запиту (?status=Paid).
+        if (status is null)
+            return Results.Ok(store.Query(_ => true, order => order.ToResponse()));
+
+        var name = Enum.GetNames<OrderStatus>()
+            .FirstOrDefault(n => string.Equals(n, status, StringComparison.OrdinalIgnoreCase));
+        if (name is null)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["status"] = [$"Unknown status. Allowed values: {string.Join(", ", Enum.GetNames<OrderStatus>())}."]
+            });
+        }
+
+        var parsed = Enum.Parse<OrderStatus>(name);
+        return Results.Ok(store.Query(order => order.Status == parsed, order => order.ToResponse()));
+    }
 
     private static IResult GetOrder(Guid id, InMemoryOrderStore store) =>
         store.TryExecute(id, order => order.ToResponse(), out var response)

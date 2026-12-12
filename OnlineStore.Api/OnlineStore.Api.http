@@ -1,0 +1,79 @@
+@baseUrl = http://localhost:5080
+
+### Health
+GET {{baseUrl}}/health
+
+### Покупці (спочатку виконай цей запит: з нього беруться ідентифікатори)
+# @name customers
+GET {{baseUrl}}/customers
+
+### Товари (виконай теж)
+# @name products
+GET {{baseUrl}}/products
+
+### Список замовлень -> 200
+GET {{baseUrl}}/orders
+
+### Фільтр за статусом -> 200
+GET {{baseUrl}}/orders?status=Paid
+
+### Невідомий статус -> 400
+GET {{baseUrl}}/orders?status=Unknown
+
+### Створити замовлення -> 201 + заголовок Location
+# @name createOrder
+POST {{baseUrl}}/orders
+Content-Type: application/json
+
+{
+  "customerId": "{{customers.response.body.$[0].id}}",
+  "items": [
+    { "productId": "{{products.response.body.$[0].id}}", "quantity": 1 },
+    { "productId": "{{products.response.body.$[9].id}}", "quantity": 2 }
+  ]
+}
+
+### Замовлення за id -> 200
+GET {{baseUrl}}/orders/{{createOrder.response.body.$.id}}
+
+### Оплатити замовлення карткою -> 200
+POST {{baseUrl}}/orders/{{createOrder.response.body.$.id}}/pay
+Content-Type: application/json
+
+{
+  "method": "card",
+  "account": "4111 1111 1111 1111"
+}
+
+### Повторна оплата -> 409
+POST {{baseUrl}}/orders/{{createOrder.response.body.$.id}}/pay
+Content-Type: application/json
+
+{
+  "method": "card",
+  "account": "4111 1111 1111 1111"
+}
+
+### Неіснуюче замовлення -> 404
+GET {{baseUrl}}/orders/00000000-0000-0000-0000-000000000001
+
+### Некоректні дані (кількість 0, невідомий товар) -> 400
+POST {{baseUrl}}/orders
+Content-Type: application/json
+
+{
+  "customerId": "{{customers.response.body.$[0].id}}",
+  "items": [
+    { "productId": "{{products.response.body.$[0].id}}", "quantity": 0 },
+    { "productId": "11111111-1111-1111-1111-111111111111", "quantity": 1 }
+  ]
+}
+
+### Оплата з невідомим способом -> 400
+POST {{baseUrl}}/orders/{{createOrder.response.body.$.id}}/pay
+Content-Type: application/json
+
+{
+  "method": "cash",
+  "account": "x"
+}
