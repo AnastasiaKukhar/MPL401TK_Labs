@@ -1,5 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using OnlineStore.Api.Contracts;
-using OnlineStore.Api.Storage;
+using OnlineStore.Api.Persistence;
 using OnlineStore.Domain;
 using OnlineStore.Domain.Application;
 using OnlineStore.Domain.Enums;
@@ -42,87 +43,123 @@ public static class OrderEndpoints
         return app;
     }
 
-    // Параметри обробників (store, service...) підставляє DI-контейнер, а id і request беруться із запиту.
+    // Параметри обробників (db, service...) підставляє DI-контейнер; CancellationToken скасовується, якщо клієнт обірвав запит.
 
-    private static IResult GetOrders(string? status, InMemoryOrderStore store)
+    // Захист від одночасної оплати одного замовлення: "завантажити -> оплатити -> зберегти" виконується по черзі.
+    // (Простий замок в межах одного процесу; для кількох екземплярів API потрібна оптимістична конкурентність.)
+    private static readonly SemaphoreSlim PayLock = new(1, 1);
+
+    private static async Task<IResult> GetOrders(string? status, OnlineStoreDbContext db, CancellationToken ct)
     {
-        // Додаткове завдання: фільтр за статусом. Параметр status береться з рядка запиту (?status=Paid).
-        if (status is null)
-            return Results.Ok(store.Query(_ => true, order => order.ToResponse()));
-
-        var name = Enum.GetNames<OrderStatus>()
-            .FirstOrDefault(n => string.Equals(n, status, StringComparison.OrdinalIgnoreCase));
-        if (name is null)
+        // Фільтр за статусом: параметр береться з рядка запиту (?status=Paid)
+        string? statusName = null;
+        if (status is not null)
         {
-            return Results.ValidationProblem(new Dictionary<string, string[]>
+            statusName = Enum.GetNames<OrderStatus>()
+                .FirstOrDefault(n => string.Equals(n, status, StringComparison.OrdinalIgnoreCase));
+            if (statusName is null)
             {
-                ["status"] = [$"Unknown status. Allowed values: {string.Join(", ", Enum.GetNames<OrderStatus>())}."]
-            });
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["status"] = [$"Unknown status. Allowed values: {string.Join(", ", Enum.GetNames<OrderStatus>())}."]
+                });
+            }
         }
 
-        var parsed = Enum.Parse<OrderStatus>(name);
-        return Results.Ok(store.Query(order => order.Status == parsed, order => order.ToResponse()));
+        // AsNoTracking: запит лише читає дані, тому EF Core не відстежує зміни об'єктів (швидше й дешевше).
+        // Include завантажує пов'язані дані: покупця й позиції.
+        IQueryable<OrderRow> query = db.Orders
+            .AsNoTracking()
+            .Include(o => o.Customer)
+            .Include(o => o.Lines);
+
+        // LINQ to Entities: умова перетворюється на SQL (WHERE Status = ...)
+        if (statusName is not null)
+            query = query.Where(o => o.Status == statusName);
+
+        var rows = await query.OrderBy(o => o.CreatedAtUtc).ToListAsync(ct);
+
+        return Results.Ok(rows.Select(row => row.ToResponse()).ToList());
     }
 
-    private static IResult GetOrder(Guid id, InMemoryOrderStore store) =>
-        store.TryExecute(id, order => order.ToResponse(), out var response)
-            ? Results.Ok(response)
-            : OrderNotFound(id);
-
-    private static IResult CreateOrder(
-        CreateOrderRequest request,
-        InMemoryRepository<Customer> customers,
-        InMemoryRepository<Product> products,
-        InMemoryOrderStore store)
+    private static async Task<IResult> GetOrder(Guid id, OnlineStoreDbContext db, CancellationToken ct)
     {
-        // 1. Перевірка вхідних даних: 400 Bad Request
+        var row = await db.Orders
+            .AsNoTracking()
+            .Include(o => o.Customer)
+            .Include(o => o.Lines)
+            .FirstOrDefaultAsync(o => o.Id == id, ct);
+
+        return row is null ? OrderNotFound(id) : Results.Ok(row.ToResponse());
+    }
+
+    private static async Task<IResult> CreateOrder(
+        CreateOrderRequest request,
+        OnlineStoreDbContext db,
+        CancellationToken ct)
+    {
+        // 1. Перевірка вхідних даних за таблицями Customers і Products: 400 Bad Request
         var errors = new Dictionary<string, string[]>();
 
-        var customer = customers.GetAll().FirstOrDefault(c => c.Id == request.CustomerId);
-        if (customer is null)
+        var customerRow = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == request.CustomerId, ct);
+        if (customerRow is null)
             errors["customerId"] = ["Customer not found."];
 
         var items = request.Items;
-        var resolved = new List<(Product Product, int Quantity)>();
+        var productRows = new Dictionary<Guid, ProductRow>();
         if (items is null || items.Count == 0)
         {
             errors["items"] = ["Order must contain at least one item."];
         }
         else
         {
+            var productIds = items.Select(i => i.ProductId).Distinct().ToList();
+            productRows = await db.Products.AsNoTracking().Where(p => productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+
             for (var i = 0; i < items.Count; i++)
             {
-                var product = products.GetAll().FirstOrDefault(p => p.Id == items[i].ProductId);
-                if (product is null)
+                if (!productRows.ContainsKey(items[i].ProductId))
                     errors[$"items[{i}].productId"] = ["Product not found."];
                 if (items[i].Quantity <= 0)
                     errors[$"items[{i}].quantity"] = ["Quantity must be greater than zero."];
-
-                if (product is not null && items[i].Quantity > 0)
-                    resolved.Add((product, items[i].Quantity));
             }
         }
 
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
-        // 2. Створення через domain-модель (її власні перевірки теж діють)
-        var order = new Order(customer!);
-        foreach (var (product, quantity) in resolved)
-            order.AddItem(product, quantity);
+        // 2. Замовлення створюється через domain-модель (її правила діють), а до бази зберігається клас OrderRow
+        var order = new Order(new Customer(customerRow!.Name, customerRow.Email));
+        var domainProducts = new Dictionary<Guid, Product>();
+        var rowIdByProduct = new Dictionary<Product, Guid>(ReferenceEqualityComparer.Instance);
+        foreach (var item in items!)
+        {
+            if (!domainProducts.TryGetValue(item.ProductId, out var product))
+            {
+                var productRow = productRows[item.ProductId];
+                product = new Product(productRow.Name, productRow.Price);
+                domainProducts[item.ProductId] = product;
+                rowIdByProduct[product] = item.ProductId;
+            }
 
-        var response = order.ToResponse();
-        store.Add(order);
+            order.AddItem(product, item.Quantity);
+        }
+
+        var orderRow = order.ToRow(customerRow.Id, product => rowIdByProduct[product], DateTime.UtcNow);
+
+        db.Orders.Add(orderRow);              // позначає OrderRow і всі його позиції як нові
+        await db.SaveChangesAsync(ct);        // один INSERT-пакет у транзакції: замовлення + позиції
 
         // 201 Created + заголовок Location на новий ресурс
-        return Results.Created($"/orders/{order.Id}", response);
+        return Results.Created($"/orders/{orderRow.Id}", orderRow.ToResponse(customerRow.Name));
     }
 
-    private static IResult PayOrder(
+    private static async Task<IResult> PayOrder(
         Guid id,
         PayOrderRequest request,
         OrderApplicationService service,
-        InMemoryOrderStore store)
+        OnlineStoreDbContext db,
+        CancellationToken ct)
     {
         // 1. Спосіб оплати з тіла запиту: 400, якщо дані некоректні
         IPaymentMethod payment;
@@ -142,28 +179,48 @@ public static class OrderEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [WithoutParameterSuffix(ex.Message)] });
         }
 
-        // 2. Оплата через прикладний сервіс з лабораторної №10 (перевірки, журнал, повідомлення)
+        await PayLock.WaitAsync(ct);
         try
         {
-            return store.TryExecute(
-                id,
-                order => new PayOrderResponse(service.PayOrder(order, payment), order.ToResponse()),
-                out var response)
-                ? Results.Ok(response)
-                : OrderNotFound(id);
+            // 2. Тут запис відстежується (без AsNoTracking): зміни Status і AmountPaid збереже SaveChangesAsync
+            var row = await db.Orders
+                .Include(o => o.Customer)
+                .Include(o => o.Lines)
+                .FirstOrDefaultAsync(o => o.Id == id, ct);
+            if (row is null)
+                return OrderNotFound(id);
+
+            // 3. Оплата через прикладний сервіс з лабораторної №10 (перевірки, журнал, повідомлення)
+            string receipt;
+            try
+            {
+                var order = row.ToDomain();
+                receipt = service.PayOrder(order, payment);
+
+                row.Status = order.Status.ToString();
+                row.AmountPaid = order.AmountPaid;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // повторна оплата, скасоване або порожнє замовлення: конфлікт із поточним станом
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Order cannot be paid", detail: ex.Message);
+            }
+            catch (DomainRuleViolationException ex)
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "Business rule violated",
+                    detail: ex.Message,
+                    extensions: new Dictionary<string, object?> { ["ruleName"] = ex.RuleName });
+            }
+
+            await db.SaveChangesAsync(ct);   // UPDATE Orders SET Status = ..., AmountPaid = ...
+
+            return Results.Ok(new PayOrderResponse(receipt, row.ToResponse()));
         }
-        catch (InvalidOperationException ex)
+        finally
         {
-            // повторна оплата, скасоване або порожнє замовлення: конфлікт із поточним станом
-            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Order cannot be paid", detail: ex.Message);
-        }
-        catch (DomainRuleViolationException ex)
-        {
-            return Results.Problem(
-                statusCode: StatusCodes.Status400BadRequest,
-                title: "Business rule violated",
-                detail: ex.Message,
-                extensions: new Dictionary<string, object?> { ["ruleName"] = ex.RuleName });
+            PayLock.Release();
         }
     }
 

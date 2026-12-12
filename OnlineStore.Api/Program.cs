@@ -1,8 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OnlineStore.Api.Endpoints;
 using OnlineStore.Api.Persistence;
-using OnlineStore.Api.Storage;
-using OnlineStore.Domain;
 using OnlineStore.Domain.Application;
 using OnlineStore.Domain.Notifications;
 
@@ -24,22 +22,9 @@ builder.Services.AddDbContext<OnlineStoreDbContext>(options =>
         builder.Configuration.GetConnectionString("Default"),
         builder.Environment.ContentRootPath)));
 
-// Довідники (тільки читання) і сховище замовлень в пам'яті, заповнені тестовими даними з попередніх лабораторних
-builder.Services.AddSingleton(_ => TestData.CreateCustomers());
-builder.Services.AddSingleton(_ => TestData.CreateProducts());
-builder.Services.AddSingleton(sp =>
-{
-    var customers = sp.GetRequiredService<InMemoryRepository<Customer>>();
-    var products = sp.GetRequiredService<InMemoryRepository<Product>>();
-
-    var store = new InMemoryOrderStore();
-    foreach (var order in TestData.CreateOrders(customers.GetAll(), products.GetAll()).GetAll())
-        store.Add(order);
-
-    return store;
-});
-
 var app = builder.Build();
+
+await app.InitializeDatabaseAsync();   // міграції + початкові дані (EF Core tools цей код не виконують)
 
 app.UseExceptionHandler();   // необроблений виняток -> 500 у форматі ProblemDetails, без стека викликів
 app.UseStatusCodePages();    // порожні відповіді 404/405 теж стають ProblemDetails

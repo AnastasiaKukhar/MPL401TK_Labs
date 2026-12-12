@@ -1,5 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using OnlineStore.Api.Contracts;
-using OnlineStore.Domain;
+using OnlineStore.Api.Persistence;
 
 namespace OnlineStore.Api.Endpoints;
 
@@ -8,15 +9,23 @@ public static class ReferenceEndpoints
 {
     public static IEndpointRouteBuilder MapReferenceEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/customers", (InMemoryRepository<Customer> customers) =>
-                Results.Ok(customers.GetAll().Select(c => c.ToResponse()).ToList()))
+        app.MapGet("/customers", async (OnlineStoreDbContext db, CancellationToken ct) =>
+                Results.Ok(await db.Customers
+                    .AsNoTracking()
+                    .OrderBy(c => c.Name)
+                    .Select(c => new CustomerResponse(c.Id, c.Name, c.Email))
+                    .ToListAsync(ct)))
             .WithName("GetCustomers")
             .WithTags("Reference")
             .WithSummary("Покупці (ідентифікатори для POST /orders)")
             .Produces<IReadOnlyList<CustomerResponse>>(StatusCodes.Status200OK);
 
-        app.MapGet("/products", (InMemoryRepository<Product> products) =>
-                Results.Ok(products.GetAll().Select(p => p.ToResponse()).ToList()))
+        app.MapGet("/products", async (OnlineStoreDbContext db, CancellationToken ct) =>
+                Results.Ok(await db.Products
+                    .AsNoTracking()
+                    .OrderBy(p => p.Name)
+                    .Select(p => new ProductResponse(p.Id, p.Name, p.Price))
+                    .ToListAsync(ct)))
             .WithName("GetProducts")
             .WithTags("Reference")
             .WithSummary("Товари (ідентифікатори для POST /orders)")
