@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using OnlineStore.Api.Endpoints;
+using OnlineStore.Api.Persistence;
 using OnlineStore.Api.Storage;
 using OnlineStore.Domain;
 using OnlineStore.Domain.Application;
@@ -14,6 +16,13 @@ builder.Services.AddProblemDetails(); // помилки у стандартно�
 // Сервіси з лабораторної №10: залежності OrderApplicationService (INotificationService, ILogger<T>) підставляє контейнер
 builder.Services.AddSingleton<INotificationService, ConsoleNotificationService>();
 builder.Services.AddTransient<OrderApplicationService>();
+
+// ---------- База даних: EF Core + SQLite ----------
+// AddDbContext реєструє контекст як Scoped (один на HTTP-запит); рядок підключення беремо з appsettings.json
+builder.Services.AddDbContext<OnlineStoreDbContext>(options =>
+    options.UseSqlite(ConnectionStringResolver.ResolveSqlite(
+        builder.Configuration.GetConnectionString("Default"),
+        builder.Environment.ContentRootPath)));
 
 // Довідники (тільки читання) і сховище замовлень в пам'яті, заповнені тестовими даними з попередніх лабораторних
 builder.Services.AddSingleton(_ => TestData.CreateCustomers());
